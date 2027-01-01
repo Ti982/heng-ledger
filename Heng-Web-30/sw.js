@@ -1,0 +1,86 @@
+// The cache contains only this version's static application shell, not ledger data.
+const RELEASE='30';
+const CACHE='heng-shell-v'+RELEASE;
+const scope=new URL(self.registration.scope);
+const root=new URL('./',scope).href;
+// The full application, its CSS and core artwork are embedded in the document.
+// Icons and OS launch images are optional, and never delay application installation.
+const OPTIONAL=['./manifest.webmanifest','./heng-logo-rounded.png','./heng-rounded-48.png','./heng-rounded-180.png','./heng-rounded-192.png','./heng-rounded-512.png','./launch-1206x2622-light.png','./launch-1206x2622-dark.png'];
+const optionalURLs=new Set(OPTIONAL.map(p=>new URL(p,scope).href));
+async function fetchDocument(){
+  const options={cache:'reload',credentials:'same-origin'};
+  if(typeof AbortSignal!=='undefined'&&typeof AbortSignal.timeout==='function')options.signal=AbortSignal.timeout(15000);
+  const response=await fetch(root,options);
+  const mime=response.headers.get('content-type')||'';
+  if(!response.ok||response.redirected||new URL(response.url).origin!==scope.origin||!mime.includes('text/html'))throw Error('Offline document unavailable');
+  const html=await response.clone().text();
+  if(!html.includes('<meta name="heng-release" content="'+RELEASE+'">')||!html.includes('<script id="heng-app-script">')||!html.includes('<style id="heng-inline-style">')||!html.includes('</html>'))throw Error('Unexpected app document');
+  // Cache the validated, static HTML only. Preserve CSP and other security headers.
+  const headers=new Headers(response.headers);
+  for(const key of ['vary','content-encoding','content-length','transfer-encoding'])headers.delete(key);
+  return new Response(html,{headers});
+}
+async function installShell(){
+  const cache=await caches.open(CACHE);
+  try{
+    const response=await fetchDocument();
+    await cache.put(root,response);
+  }catch(error){
+    // A failed install must not touch the previous active version or ledger.
+    await caches.delete(CACHE);
+    try{for(const client of await self.clients.matchAll({type:'window',includeUncontrolled:true}))client.postMessage({type:'HENG_INSTALL_FAILED'})}catch{}
+    throw error
+  }
+}
+async function readable(cache){
+  const doc=await cache.match(root);
+  if(!doc)return false;
+  const body=await doc.text();
+  return body.includes('<meta name="heng-release" content="'+RELEASE+'">')&&body.includes('<script id="heng-app-script">')&&body.includes('</html>');
+}
+async function repairShell(){
+  const cache=await caches.open(CACHE);
+  if(!await readable(cache))await cache.put(root,await fetchDocument());
+}
+// This recovery release must activate without clicking an update button on a stuck screen.
+self.addEventListener('install',e=>e.waitUntil((async()=>{await installShell();await self.skipWaiting()})()));
+self.addEventListener('activate',e=>e.waitUntil((async()=>{
+  // Preserve previous resources for any open, older client during this recovery release.
+  await self.clients.claim();
+})()));
+function shellKey(request){
+  if(request.method!=='GET')return null;
+  const url=new URL(request.url);
+  if(url.origin!==scope.origin)return null;
+  if(request.mode==='navigate'&&(!url.search||/^\?repair=\d+$/.test(url.search))){
+    url.search='';url.hash='';
+    if(url.href===root||url.href===new URL('./index.html',scope).href)return root;
+  }
+  return optionalURLs.has(url.href)?url.href:null;
+}
+async function loadShell(request,key){
+  const cache=await caches.open(CACHE);
+  const saved=await cache.match(key);
+  if(saved)return saved;
+  // A missing document is repaired only by an authenticated, coherent release fetch.
+  if(key===root){
+    try{const response=await fetchDocument();await cache.put(root,response.clone());return response}
+    catch{return fetch(request)}
+  }
+  const response=await fetch(request);
+  const mime=response.headers.get('content-type')||'';
+  if(response.ok&&!response.redirected&&new URL(response.url).origin===scope.origin&&(mime.startsWith('image/')||mime.includes('json')))await cache.put(key,response.clone()).catch(()=>{});
+  return response;
+}
+self.addEventListener('fetch',e=>{const key=shellKey(e.request);if(key)e.respondWith(loadShell(e.request,key))});
+self.addEventListener('message',e=>{
+  if(!e.source?.url||new URL(e.source.url).origin!==scope.origin)return;
+  if(e.data?.type==='HENG_ACTIVATE_UPDATE'){e.waitUntil(self.skipWaiting());return}
+  if(['HENG_OFFLINE_STATUS','HENG_REPAIR_SHELL'].includes(e.data?.type)&&e.ports[0])e.waitUntil((async()=>{
+    try{
+      if(e.data.type==='HENG_REPAIR_SHELL')await repairShell();
+      const cache=await caches.open(CACHE);
+      e.ports[0].postMessage({type:'HENG_OFFLINE_STATUS',release:RELEASE,ready:await readable(cache)});
+    }catch{e.ports[0].postMessage({type:'HENG_OFFLINE_STATUS',release:RELEASE,ready:false})}
+  })());
+});
