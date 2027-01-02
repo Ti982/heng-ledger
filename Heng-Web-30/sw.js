@@ -1,15 +1,15 @@
 // The cache contains only this version's static application shell, not ledger data.
-const RELEASE='30';
+const RELEASE='34';
 const CACHE='heng-shell-v'+RELEASE;
 const scope=new URL(self.registration.scope);
 const root=new URL('./',scope).href;
 // The full application, its CSS and core artwork are embedded in the document.
 // Icons and OS launch images are optional, and never delay application installation.
-const OPTIONAL=['./manifest.webmanifest','./heng-logo-rounded.png','./heng-rounded-48.png','./heng-rounded-180.png','./heng-rounded-192.png','./heng-rounded-512.png','./launch-1206x2622-light.png','./launch-1206x2622-dark.png'];
+const OPTIONAL=['./ocr-34.bin','./manifest.webmanifest','./heng-logo-rounded.png','./heng-rounded-48.png','./heng-rounded-180.png','./heng-rounded-192.png','./heng-rounded-512.png','./launch-1206x2622-light.png','./launch-1206x2622-dark.png'];
 const optionalURLs=new Set(OPTIONAL.map(p=>new URL(p,scope).href));
 async function fetchDocument(){
   const options={cache:'reload',credentials:'same-origin'};
-  if(typeof AbortSignal!=='undefined'&&typeof AbortSignal.timeout==='function')options.signal=AbortSignal.timeout(15000);
+  if(typeof AbortSignal!=='undefined'&&typeof AbortSignal.timeout==='function')options.signal=AbortSignal.timeout(45000);
   const response=await fetch(root,options);
   const mime=response.headers.get('content-type')||'';
   if(!response.ok||response.redirected||new URL(response.url).origin!==scope.origin||!mime.includes('text/html'))throw Error('Offline document unavailable');
@@ -66,6 +66,11 @@ async function loadShell(request,key){
   if(key===root){
     try{const response=await fetchDocument();await cache.put(root,response.clone());return response}
     catch{return fetch(request)}
+  }
+  if(key===new URL('./ocr-34.bin',scope).href){
+    const moduleFile=await fetch(request,{integrity:'sha256-jFHLEeChBukqe0SkKuHZrxKUIIwOFh1MrHvpKGxOhNY=',credentials:'omit',redirect:'error'});
+    if(moduleFile.ok)await cache.put(key,moduleFile.clone()).catch(()=>{});
+    return moduleFile;
   }
   const response=await fetch(request);
   const mime=response.headers.get('content-type')||'';
