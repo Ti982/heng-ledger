@@ -1,6 +1,7 @@
 // The cache contains only this version's static application shell, not ledger data.
 const RELEASE='34';
 const CACHE='heng-shell-v'+RELEASE;
+const documentURL=new URL('./index.html?v=34',self.registration.scope).href;
 const scope=new URL(self.registration.scope);
 const root=new URL('./',scope).href;
 // The full application, its CSS and core artwork are embedded in the document.
@@ -8,9 +9,9 @@ const root=new URL('./',scope).href;
 const OPTIONAL=['./ocr-34.bin','./manifest.webmanifest','./heng-logo-rounded.png','./heng-rounded-48.png','./heng-rounded-180.png','./heng-rounded-192.png','./heng-rounded-512.png','./launch-1206x2622-light.png','./launch-1206x2622-dark.png'];
 const optionalURLs=new Set(OPTIONAL.map(p=>new URL(p,scope).href));
 async function fetchDocument(){
-  const options={cache:'reload',credentials:'same-origin'};
+  const options={cache:'no-store',credentials:'same-origin'};
   if(typeof AbortSignal!=='undefined'&&typeof AbortSignal.timeout==='function')options.signal=AbortSignal.timeout(45000);
-  const response=await fetch(root,options);
+  const response=await fetch(documentURL,options);
   const mime=response.headers.get('content-type')||'';
   if(!response.ok||response.redirected||new URL(response.url).origin!==scope.origin||!mime.includes('text/html'))throw Error('Offline document unavailable');
   const html=await response.clone().text();
@@ -27,7 +28,7 @@ async function installShell(){
     await cache.put(root,response);
   }catch(error){
     // A failed install must not touch the previous active version or ledger.
-    await caches.delete(CACHE);
+    // Keep an existing V34 document and OCR cache on a transient network failure.
     try{for(const client of await self.clients.matchAll({type:'window',includeUncontrolled:true}))client.postMessage({type:'HENG_INSTALL_FAILED'})}catch{}
     throw error
   }
@@ -52,7 +53,7 @@ function shellKey(request){
   if(request.method!=='GET')return null;
   const url=new URL(request.url);
   if(url.origin!==scope.origin)return null;
-  if(request.mode==='navigate'&&(!url.search||/^\?repair=\d+$/.test(url.search))){
+  if(request.mode==='navigate'&&(url.href===documentURL||!url.search||/^\?repair=\d+$/.test(url.search))){
     url.search='';url.hash='';
     if(url.href===root||url.href===new URL('./index.html',scope).href)return root;
   }
@@ -85,7 +86,14 @@ self.addEventListener('message',e=>{
     try{
       if(e.data.type==='HENG_REPAIR_SHELL')await repairShell();
       const cache=await caches.open(CACHE);
-      e.ports[0].postMessage({type:'HENG_OFFLINE_STATUS',release:RELEASE,ready:await readable(cache)});
+      const ready=await readable(cache);
+      e.ports[0].postMessage({type:'HENG_OFFLINE_STATUS',release:RELEASE,ready});
+      // Legacy clients send REPAIR only on an explicit tap in settings after a version mismatch.
+      // Never navigate on automatic checks or while the user is entering a transaction.
+      if(ready&&e.data.type==='HENG_REPAIR_SHELL'&&e.source.type==='window'&&e.source.frameType==='top-level'&&
+         [root,new URL('./index.html',scope).href].includes(e.source.url)){
+        await e.source.navigate(root).catch(()=>{});
+      }
     }catch{e.ports[0].postMessage({type:'HENG_OFFLINE_STATUS',release:RELEASE,ready:false})}
   })());
 });
