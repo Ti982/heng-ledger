@@ -1,7 +1,7 @@
 // The cache contains only this version's static application shell, not ledger data.
-const RELEASE='36';
+const RELEASE='37';
 const CACHE='heng-shell-v'+RELEASE;
-const documentURL=new URL('./index.html?v=36',self.registration.scope).href;
+const documentURL=new URL('./index.html?v=37',self.registration.scope).href;
 const scope=new URL(self.registration.scope);
 const root=new URL('./',scope).href;
 // The full application, its CSS and core artwork are embedded in the document.
@@ -51,7 +51,7 @@ self.addEventListener('activate',e=>e.waitUntil((async()=>{
   // Reuse only the unchanged recognition module if already available offline.
   try{
     const key=new URL('./ocr-34.bin',scope).href;
-    const old=await caches.match(key,{cacheName:"heng-shell-v35"})||await caches.match(key,{cacheName:'heng-shell-v34.1'})||await caches.match(key,{cacheName:'heng-shell-v34'});
+    const old=await caches.match(key,{cacheName:"heng-shell-v36"})||await caches.match(key,{cacheName:"heng-shell-v35"})||await caches.match(key,{cacheName:'heng-shell-v34.1'})||await caches.match(key,{cacheName:'heng-shell-v34'});
     if(old)await (await caches.open(CACHE)).put(key,old);
   }catch{}
 
